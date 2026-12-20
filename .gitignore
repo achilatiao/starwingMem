@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 service/data/
 service/cache/
+data/
 *.sqlite
 *.sqlite-*
 *.log

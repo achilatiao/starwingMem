@@ -55,7 +55,9 @@ SEARCH_LOG = Path(os.environ.get("AML_SEARCH_LOG", DB_PATH.with_name("search_log
 #   evicted users rebuild from the embedding cache on their next Search: same response, no API cost.
 DEFAULT_CFG = {"pack": "fill", "budget": 16000, "clean_query": True, "time_boost": 1.0, "future_penalty": 3.0,
                "time_annot": True, "w_session": 0.5, "header_auto": True, "route": {"advice": {"digest_k": 20}},
-               "stream_fb": "drop", "max_indexed": 200_000}
+               "stream_fb": "drop", "max_indexed": 200_000,
+               # GraphMemix-inspired evidence selection on the text path (deterministic; AML_GRAPH=0 restores baseline)
+               "graph": os.environ.get("AML_GRAPH", "1") == "1"}
 CFG = Config(**{**DEFAULT_CFG, **json.loads(os.environ.get("AML_CFG", "{}"))})
 # v1.3: textual windows carry the same tag as multimodal ones (mmmem.WINDOW), text unchanged. gpt-4o-mini reader, 239 public
 # questions: +3.8 points [0.0,+7.4]; BEAM +7.5, LME +3.7, LoCoMo 0. AML_TEXT_TAG=0 gives the v1.0.3 bytes for regression tests.

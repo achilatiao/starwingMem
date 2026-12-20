@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import sys
 import threading
@@ -125,6 +126,18 @@ class Config:
                                   #   option has evidence in the returned context (options are queries, never facts)
     route: dict = field(default_factory=dict)  # query type -> Config overrides for that query, e.g.
                                   # {"advice": {"digest_k": 20}}; types from qtype(): advice | count | other
+    # GraphMemix-inspired query-time evidence selection (deterministic, no LLM; see graphev.py).
+    graph: bool = False           # False = baseline order (byte-identical to the release)
+    graph_head: int = 64          # head of the fused ranking considered by the selector
+    graph_lambda_cov: float = 0.25  # weight of new query-term coverage (ECV)
+    graph_lambda_red: float = 0.35  # weight of redundancy against the selected set
+    graph_swaps: int = 2          # bounded 1-swap rounds after the greedy pick
+    graph_max_swaps: int = 10
+    graph_w_rank: float = 0.40    # direct-support weights (fit from traces; see aml-eval/scripts/fit_graph_weights.py)
+    graph_w_overlap: float = 0.40
+    graph_w_type: float = 0.20
+    graph_gate: bool = False      # abstention gate: skip graph selection when the top-1 direct support is too low
+    graph_gate_min_s: float = 0.62
     max_items: int = 100
     max_indexed: int = 0          # >0: at most this many passages stay indexed over all users; past it the least
                                   #   recently used idle users lose their index (messages stay) and their next Search
@@ -676,11 +689,24 @@ class MemoryStore:
         now = parse_now(query)
         rquery = strip_now(query) if self.cfg.clean_query else query
         whole = bool(self.cfg.whole_auto and WHOLE_RE.search(rquery))
-        order = self.rank_messages(user, rquery, req.get("options"), time_range(rquery, now), now,
+        trange = time_range(rquery, now)
+        order = self.rank_messages(user, rquery, req.get("options"), trange, now,
                                    session_cap=self.cfg.whole_cap if whole else None)
         if self.cfg.rerank_top:
             order = self.rerank(user, rquery, order)
         top_k = min(int(req.get("top_k", 100)), self.cfg.max_items)
+        if self.cfg.graph and order:
+            try:  # evidence-graph selection is a reordering on top of the baseline; any failure keeps baseline
+                import graphev
+                sel_budget = self.cfg.whole_budget if (whole and self.cfg.whole_budget) else self.cfg.budget
+                trace = {} if os.environ.get("AML_GRAPH_TRACE") else None
+                order = graphev.select_order(user, rquery, order, top_k, sel_budget, self.cfg, trace=trace)
+                if trace is not None:  # offline calibration export; off unless AML_GRAPH_TRACE is set
+                    trace.update({"user_id": req.get("user_id"), "query": rquery, "top_k": top_k})
+                    with open(os.environ["AML_GRAPH_TRACE"], "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(trace, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
         pinned_ids: list[int] = []
         if self.cfg.pin_system:
             pinned_ids += [m.idx for m in user.msgs if m.role == "system"]
